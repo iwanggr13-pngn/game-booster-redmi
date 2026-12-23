@@ -17,7 +17,7 @@ jobs:
           android {
               namespace = "com.boost.redmi"
               compileSdk = 34
-              defaultConfig { applicationId = "com.boost.redmi"; minSdk = 26; targetSdk = 33; versionCode = 1; versionName = "1.0" }
+              defaultConfig { applicationId = "com.boost.redmi"; minSdk = 26; targetSdk = 33; versionCode = 2; versionName = "2.0" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -25,20 +25,30 @@ jobs:
           mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES"/>
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
-              <application android:label="Game Booster Redmi" android:theme="@android:style/Theme.Material.NoActionBar">
+              <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions"/>
+              <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
+              <application android:label="ZenithX" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <activity android:name=".TouchTestActivity" android:exported="false"/>
                   <service android:name=".OverlayService" android:exported="false"/>
+                  <service android:name=".MacroService" android:label="ZenithX Macro" android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/macro_service"/>
+                  </service>
               </application>
           </manifest>
           EOF
@@ -49,27 +59,86 @@ jobs:
           import android.graphics.*
           import android.view.View
 
-          class GraphView(c: Context, private val label: String, private val color: Int,
+          class GraphView(c: Context, private val label: String, lineColor: Int,
                           private val maxV: Float = 100f, private val unit: String = "%") : View(c) {
               private val data = ArrayList<Float>()
-              private val bg = Paint().apply { this.color = Color.argb(160, 0, 0, 0) }
-              private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; strokeWidth = 3f; style = Paint.Style.STROKE }
-              private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE; textSize = 26f }
+              private val bgP = Paint()
+              private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val txt = Paint(Paint.ANTI_ALIAS_FLAG)
+              init {
+                  bgP.color = Color.argb(170, 10, 14, 19)
+                  line.color = lineColor
+                  line.strokeWidth = 4f
+                  line.style = Paint.Style.STROKE
+                  fillP.color = Color.argb(40, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor))
+                  txt.color = Color.WHITE
+                  txt.textSize = 28f
+              }
               fun push(v: Float) { data.add(v); if (data.size > 60) data.removeAt(0); invalidate() }
               override fun onDraw(cv: Canvas) {
                   val w = width.toFloat(); val h = height.toFloat()
-                  cv.drawRect(0f, 0f, w, h, bg)
+                  cv.drawRoundRect(0f, 0f, w, h, 24f, 24f, bgP)
                   if (data.size > 1) {
-                      val p = Path()
+                      val p = Path(); val f = Path()
                       data.forEachIndexed { i, v ->
-                          val x = w * i / 59f; val y = h - (v.coerceIn(0f, maxV) / maxV) * (h - 8f) - 4f
-                          if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                          val x = w * i / 59f
+                          val y = h - (v.coerceIn(0f, maxV) / maxV) * (h - 12f) - 6f
+                          if (i == 0) { p.moveTo(x, y); f.moveTo(x, h) ; f.lineTo(x, y) } else { p.lineTo(x, y); f.lineTo(x, y) }
                       }
+                      f.lineTo(w * (data.size - 1) / 59f, h); f.close()
+                      cv.drawPath(f, fillP)
                       cv.drawPath(p, line)
                   }
                   val last = data.lastOrNull() ?: 0f
-                  cv.drawText("$label ${last.toInt()}$unit", 8f, 28f, txt)
+                  cv.drawText("$label ${last.toInt()}$unit", 14f, 34f, txt)
               }
+          }
+          EOF
+          mkdir -p app/src/main/java/com/boost/redmi
+          cat > app/src/main/java/com/boost/redmi/MacroService.kt <<'EOF'
+          package com.boost.redmi
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Intent
+          import android.graphics.Path
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.accessibility.AccessibilityEvent
+
+          class MacroService : AccessibilityService() {
+              companion object {
+                  @Volatile var inst: MacroService? = null
+                  @Volatile var running = false
+              }
+              private val h = Handler(Looper.getMainLooper())
+              private var idx = 0
+              override fun onServiceConnected() { inst = this }
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) { }
+              override fun onInterrupt() { }
+              override fun onUnbind(i: Intent?): Boolean { stop(); inst = null; return super.onUnbind(i) }
+
+              private fun tap(x: Float, y: Float) {
+                  val p = Path(); p.moveTo(x, y)
+                  val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 40)).build()
+                  dispatchGesture(g, null, null)
+              }
+              fun toggle(): Boolean {
+                  if (running) { stop(); return false }
+                  val pts = Prefs.macro(this)
+                  if (pts.isEmpty()) return false
+                  running = true; idx = 0
+                  step(pts)
+                  return true
+              }
+              private fun step(pts: List<FloatArray>) {
+                  if (!running) return
+                  val p = pts[idx % pts.size]
+                  h.postDelayed({
+                      if (running) { tap(p[0], p[1]); idx++; step(pts) }
+                  }, p[2].toLong().coerceAtLeast(40L))
+              }
+              fun stop() { running = false; h.removeCallbacksAndMessages(null) }
           }
           EOF
           mkdir -p app/src/main/java/com/boost/redmi
@@ -77,191 +146,218 @@ jobs:
           package com.boost.redmi
           import android.app.Activity
           import android.app.AlertDialog
+          import android.app.NotificationManager
           import android.content.Intent
-          import android.graphics.Color
           import android.net.Uri
-          import android.os.*
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
           import android.provider.Settings
           import android.view.Gravity
+          import android.view.View
           import android.widget.*
 
           class MainActivity : Activity() {
-              private lateinit var info: TextView
-              private lateinit var cpu: GraphView; private lateinit var ram: GraphView; private lateinit var tmp: GraphView
+              private lateinit var box: FrameLayout
+              private lateinit var nav: LinearLayout
+              private var tab = 0
               private val h = Handler(Looper.getMainLooper())
+              private var pingG: GraphView? = null
+              private val live = ArrayList<Pair<TextView, () -> String>>()
               private val tick = object : Runnable {
                   override fun run() {
-                      cpu.push(Stats.cpuPercent().toFloat()); ram.push(Stats.ramPercent(this@MainActivity).toFloat())
-                      tmp.push(Stats.batteryTemp(this@MainActivity))
-                      info.text = "RAM bebas: ${Stats.ramFreeMb(this@MainActivity)} MB   Baterai: ${Stats.batteryLevel(this@MainActivity)}%"
+                      pingG?.push(maxOf(Ping.ms, 0).toFloat())
+                      for (p in live) p.first.text = p.second()
                       h.postDelayed(this, 1000)
                   }
               }
-              private fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val d = resources.displayMetrics.density
-                  val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * d).toInt(), (24 * d).toInt(), (16 * d).toInt(), 16); setBackgroundColor(Color.rgb(18, 18, 24)) }
-                  col.addView(TextView(this).apply { text = "Game Booster Redmi"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
-                  info = TextView(this).apply { setTextColor(Color.LTGRAY); gravity = Gravity.CENTER }
-                  col.addView(info)
-                  cpu = GraphView(this, "CPU", Color.GREEN); ram = GraphView(this, "RAM", Color.CYAN)
-                  tmp = GraphView(this, "Suhu", Color.rgb(255, 140, 0), 60f, "°C")
-                  for (g in listOf(cpu, ram, tmp)) col.addView(g, LinearLayout.LayoutParams(-1, (90 * d).toInt()).apply { topMargin = (8 * d).toInt() })
-                  col.addView(btn("1. Izinkan Overlay") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) })
-                  col.addView(btn("2. Nyalakan Overlay") {
-                      if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, OverlayService::class.java))
-                      else toast("Beri izin overlay dulu")
-                  })
-                  col.addView(btn("Matikan Overlay") { stopService(Intent(this, OverlayService::class.java)) })
-                  col.addView(btn("Bersihkan RAM") { toast("${Stats.boost(this)} aplikasi dihentikan") })
-                  col.addView(btn("Pilih Game & Boost") { pickGame() })
-                  setContentView(ScrollView(this).apply { addView(col) })
+                  Ping.start()
+                  window.statusBarColor = Ui.BG
+                  window.navigationBarColor = Ui.CARD
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(Ui.BG)
+                  box = FrameLayout(this)
+                  root.addView(box, LinearLayout.LayoutParams(-1, 0, 1f))
+                  nav = LinearLayout(this)
+                  nav.setBackgroundColor(Ui.CARD)
+                  nav.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14))
+                  val names = listOf("BERANDA", "PANTAU", "ALAT", "MACRO")
+                  for (i in names.indices) {
+                      val t = Ui.text(this, names[i], 12f, Ui.MU, true)
+                      t.gravity = Gravity.CENTER
+                      t.setOnClickListener { show(i) }
+                      nav.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+                  }
+                  root.addView(nav, LinearLayout.LayoutParams(-1, -2))
+                  setContentView(root)
                   if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+                  show(0)
               }
+              override fun onResume() { super.onResume(); show(tab); h.post(tick) }
+              override fun onPause() { h.removeCallbacks(tick); super.onPause() }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+              private fun show(t: Int) {
+                  tab = t; pingG = null; live.clear(); box.removeAllViews()
+                  val v: View = when (t) { 0 -> home(); 1 -> pantau(); 2 -> alat(); else -> macro() }
+                  box.addView(v)
+                  for (i in 0 until nav.childCount) (nav.getChildAt(i) as TextView).setTextColor(if (i == t) Ui.AC else Ui.MU)
+              }
+
+              private fun page(title: String, sub: String): LinearLayout {
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(Ui.dp(this, 18), Ui.dp(this, 28), Ui.dp(this, 18), Ui.dp(this, 18))
+                  col.addView(Ui.text(this, title, 30f, Ui.TX, true))
+                  val s = Ui.text(this, sub, 13f, Ui.MU)
+                  s.setPadding(0, 0, 0, Ui.dp(this, 14))
+                  col.addView(s)
+                  return col
+              }
+              private fun wrap(col: LinearLayout): View { val sv = ScrollView(this); sv.addView(col); return sv }
+
+              private fun perm(parent: LinearLayout, name: String, ok: Boolean, action: String, withPkg: Boolean) {
+                  val r = LinearLayout(this)
+                  r.gravity = Gravity.CENTER_VERTICAL
+                  r.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7))
+                  r.addView(Ui.text(this, name, 14f), LinearLayout.LayoutParams(0, -2, 1f))
+                  val st = if (ok) Ui.text(this, "AKTIF", 12f, Ui.AC, true) else Ui.text(this, "BERI IZIN", 12f, Ui.WARN, true)
+                  if (!ok) st.setOnClickListener {
+                      try {
+                          val it2 = Intent(action)
+                          if (withPkg) it2.data = Uri.parse("package:" + packageName)
+                          startActivity(it2)
+                      } catch (e: Exception) { toast("Buka manual di Pengaturan") }
+                  }
+                  r.addView(st)
+                  parent.addView(r)
+              }
+
+              private fun appName(pkg: String): String = try {
+                  packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+              } catch (e: Exception) { pkg }
+
+              private fun startOverlay() {
+                  if (!OverlayService.running && Settings.canDrawOverlays(this)) startForegroundService(Intent(this, OverlayService::class.java))
+              }
+
+              private fun launchGame(pkg: String) {
+                  val n = Perf.boost(this, pkg)
+                  startOverlay()
+                  toast(n.toString() + " aplikasi dihentikan, membuka game")
+                  val li = packageManager.getLaunchIntentForPackage(pkg)
+                  if (li != null) startActivity(li)
+              }
+
               private fun pickGame() {
                   val pm = packageManager
                   val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                      .filter { it.activityInfo.packageName != packageName }
                       .sortedBy { it.loadLabel(pm).toString().lowercase() }
-                  AlertDialog.Builder(this).setTitle("Pilih game")
+                  AlertDialog.Builder(this).setTitle("Tambah game")
                       .setItems(apps.map { it.loadLabel(pm).toString() }.toTypedArray()) { _, i ->
-                          val pkg = apps[i].activityInfo.packageName
-                          val n = Stats.boost(this, pkg)
-                          if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, OverlayService::class.java))
-                          toast("$n aplikasi dihentikan, membuka game...")
-                          pm.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
+                          val s = Prefs.games(this)
+                          s.add(apps[i].activityInfo.packageName)
+                          Prefs.setGames(this, s)
+                          show(0)
                       }.show()
               }
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-              override fun onResume() { super.onResume(); h.post(tick) }
-              override fun onPause() { h.removeCallbacks(tick); super.onPause() }
-          }
-          EOF
-          mkdir -p app/src/main/java/com/boost/redmi
-          cat > app/src/main/java/com/boost/redmi/OverlayService.kt <<'EOF'
-          package com.boost.redmi
-          import android.app.*
-          import android.content.*
-          import android.graphics.*
-          import android.os.*
-          import android.view.*
-          import android.widget.LinearLayout
 
-          class OverlayService : Service() {
-              private lateinit var wm: WindowManager
-              private var root: LinearLayout? = null
-              private val h = Handler(Looper.getMainLooper())
-              private lateinit var cpu: GraphView; private lateinit var ram: GraphView; private lateinit var tmp: GraphView
-              private val tick = object : Runnable {
-                  override fun run() {
-                      cpu.push(Stats.cpuPercent().toFloat())
-                      ram.push(Stats.ramPercent(this@OverlayService).toFloat())
-                      tmp.push(Stats.batteryTemp(this@OverlayService))
-                      h.postDelayed(this, 1000)
-                  }
-              }
-              override fun onBind(i: Intent?): IBinder? = null
-              override fun onStartCommand(i: Intent?, f: Int, s: Int): Int {
-                  if (root != null) return START_STICKY
-                  val nm = getSystemService(NotificationManager::class.java)
-                  nm.createNotificationChannel(NotificationChannel("boost", "Game Booster", NotificationManager.IMPORTANCE_LOW))
-                  startForeground(1, Notification.Builder(this, "boost")
-                      .setContentTitle("Game Booster aktif").setSmallIcon(android.R.drawable.ic_menu_manage).build())
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  val d = resources.displayMetrics.density
-                  cpu = GraphView(this, "CPU", Color.GREEN); ram = GraphView(this, "RAM", Color.CYAN)
-                  tmp = GraphView(this, "Suhu", Color.rgb(255, 140, 0), 60f, "°C")
-                  root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
-                      for (g in listOf(cpu, ram, tmp)) addView(g, LinearLayout.LayoutParams((170 * d).toInt(), (56 * d).toInt()).apply { bottomMargin = (2 * d).toInt() }) }
-                  val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT)
-                  lp.gravity = Gravity.TOP or Gravity.START; lp.x = 20; lp.y = 120
-                  root!!.setOnTouchListener(object : View.OnTouchListener {
-                      var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
-                      override fun onTouch(v: View, e: MotionEvent): Boolean {
-                          when (e.action) {
-                              MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY }
-                              MotionEvent.ACTION_MOVE -> { lp.x = sx + (e.rawX - tx).toInt(); lp.y = sy + (e.rawY - ty).toInt(); wm.updateViewLayout(root, lp) }
-                          }
-                          return true
-                      }
+              private fun home(): View {
+                  val c = this
+                  val col = page("ZENITHX", "Booster, overlay, macro, dan pantau saat main")
+                  val st = Ui.card(c)
+                  st.addView(Ui.text(c, "OVERLAY SAAT MAIN", 12f, Ui.MU))
+                  val auto = Prefs.auto(c)
+                  st.addView(Ui.text(c, if (auto) "Otomatis: muncul saat game di perpustakaan dibuka" else "Manual: selalu tampil di layar", 14f))
+                  st.addView(Ui.btn(c, if (OverlayService.running) "MATIKAN OVERLAY" else "NYALAKAN OVERLAY") {
+                      if (OverlayService.running) stopService(Intent(c, OverlayService::class.java))
+                      else if (Settings.canDrawOverlays(c)) startForegroundService(Intent(c, OverlayService::class.java))
+                      else toast("Beri izin overlay dulu")
+                      h.postDelayed({ show(0) }, 500)
                   })
-                  wm.addView(root, lp); h.post(tick)
-                  return START_STICKY
-              }
-              override fun onDestroy() { h.removeCallbacks(tick); root?.let { wm.removeView(it) }; root = null; super.onDestroy() }
-          }
-          EOF
-          mkdir -p app/src/main/java/com/boost/redmi
-          cat > app/src/main/java/com/boost/redmi/Stats.kt <<'EOF'
-          package com.boost.redmi
-          import android.app.ActivityManager
-          import android.content.*
-          import java.io.File
+                  st.addView(Ui.btn(c, "MODE: " + (if (auto) "OTOMATIS" else "MANUAL") + " (ketuk untuk ganti)", false) {
+                      Prefs.setAuto(c, !Prefs.auto(c)); show(0)
+                  })
+                  col.addView(st)
 
-          object Stats {
-              fun ramPercent(c: Context): Int {
-                  val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                  val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
-                  return (100 - (mi.availMem * 100 / mi.totalMem)).toInt()
-              }
-              fun ramFreeMb(c: Context): Long {
-                  val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                  val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
-                  return mi.availMem / 1048576
-              }
-              // Pakai frekuensi CPU saat ini dibanding frekuensi maksimum (rata-rata semua core)
-              fun cpuPercent(): Int {
-                  var sum = 0.0; var n = 0
-                  for (i in 0 until Runtime.getRuntime().availableProcessors()) {
-                      val cur = read("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
-                      val max = read("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
-                      if (cur != null && max != null && max > 0) { sum += cur * 100.0 / max; n++ }
+                  val lib = Ui.card(c)
+                  lib.addView(Ui.text(c, "PERPUSTAKAAN GAME", 12f, Ui.MU))
+                  val games = Prefs.games(c).toList()
+                  if (games.isEmpty()) lib.addView(Ui.text(c, "Belum ada game. Tambahkan Free Fire, Mobile Legends, Roblox, dll.", 13f, Ui.MU))
+                  for (g in games) {
+                      val r = LinearLayout(c)
+                      r.gravity = Gravity.CENTER_VERTICAL
+                      r.setPadding(0, Ui.dp(c, 8), 0, Ui.dp(c, 8))
+                      r.addView(Ui.text(c, appName(g), 15f, Ui.TX, true), LinearLayout.LayoutParams(0, -2, 1f))
+                      val play = Ui.text(c, "MAIN", 13f, Ui.AC, true)
+                      play.setPadding(Ui.dp(c, 12), Ui.dp(c, 6), Ui.dp(c, 12), Ui.dp(c, 6))
+                      play.setOnClickListener { launchGame(g) }
+                      val del = Ui.text(c, "X", 14f, Ui.WARN, true)
+                      del.setPadding(Ui.dp(c, 12), Ui.dp(c, 6), Ui.dp(c, 6), Ui.dp(c, 6))
+                      del.setOnClickListener { val s = Prefs.games(c); s.remove(g); Prefs.setGames(c, s); show(0) }
+                      r.addView(play); r.addView(del)
+                      lib.addView(r)
                   }
-                  return if (n == 0) 0 else (sum / n).toInt()
-              }
-              fun batteryTemp(c: Context): Float {
-                  val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                  return (i?.getIntExtra("temperature", 0) ?: 0) / 10f
-              }
-              fun batteryLevel(c: Context): Int {
-                  val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                  val l = i?.getIntExtra("level", 0) ?: 0; val s = i?.getIntExtra("scale", 100) ?: 100
-                  return l * 100 / s
-              }
-              private fun read(p: String): Long? = try { File(p).readText().trim().toLong() } catch (e: Exception) { null }
+                  lib.addView(Ui.btn(c, "+ TAMBAH GAME", false) { pickGame() })
+                  col.addView(lib)
 
-              fun boost(c: Context, keep: String? = null): Int {
-                  val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                  var n = 0
-                  for (a in c.packageManager.getInstalledApplications(0)) {
-                      if (a.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) continue
-                      if (a.packageName == c.packageName || a.packageName == keep) continue
-                      am.killBackgroundProcesses(a.packageName); n++
-                  }
-                  return n
+                  col.addView(Ui.btn(c, "BOOST SEKARANG") { toast(Perf.boost(c, null).toString() + " aplikasi dihentikan") })
+
+                  val pm = Ui.card(c)
+                  pm.setPadding(Ui.dp(c, 16), Ui.dp(c, 14), Ui.dp(c, 16), Ui.dp(c, 14))
+                  (pm.layoutParams as LinearLayout.LayoutParams).topMargin = Ui.dp(c, 16)
+                  pm.addView(Ui.text(c, "IZIN YANG DIBUTUHKAN", 12f, Ui.MU))
+                  perm(pm, "Overlay di atas game", Settings.canDrawOverlays(c), Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
+                  perm(pm, "Akses penggunaan (deteksi game)", Stats.hasUsage(c), Settings.ACTION_USAGE_ACCESS_SETTINGS, false)
+                  perm(pm, "Ubah pengaturan sistem (refresh rate)", Settings.System.canWrite(c), Settings.ACTION_MANAGE_WRITE_SETTINGS, true)
+                  perm(pm, "Jangan ganggu", c.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false)
+                  perm(pm, "Aksesibilitas (macro)", MacroService.inst != null, Settings.ACTION_ACCESSIBILITY_SETTINGS, false)
+                  col.addView(pm)
+                  return wrap(col)
               }
-          }
-          EOF
-          cat > build.gradle.kts <<'EOF'
-          plugins {
-              id("com.android.application") version "8.3.2" apply false
-              id("org.jetbrains.kotlin.android") version "1.9.23" apply false
-          }
-          EOF
-          cat > gradle.properties <<'EOF'
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2g
-          EOF
-          cat > settings.gradle.kts <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          rootProject.name = "GameBoosterRedmi"
-          include(":app")
-          EOF
-      - run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GameBoosterRedmi-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+
+              private fun pantau(): View {
+                  val c = this
+                  val col = page("PANTAU", "Real-time: ping, CPU, RAM, penyimpanan, suhu")
+                  val g = GraphView(c, "PING", Ui.AC, 150f, "ms")
+                  pingG = g
+                  val lp = LinearLayout.LayoutParams(-1, Ui.dp(c, 120))
+                  lp.bottomMargin = Ui.dp(c, 12)
+                  col.addView(g, lp)
+                  val items = listOf<Pair<String, () -> String>>(
+                      Pair("PING") { if (Ping.ms < 0) "tidak terhubung" else Ping.ms.toString() + " ms" },
+                      Pair("CPU") { "%.2f".format(Stats.cpuGhz()) + " GHz  (" + Stats.cpuPercent() + "%)" },
+                      Pair("RAM") { Stats.ramPercent(c).toString() + "%  (bebas " + Stats.ramFreeMb(c) + " MB)" },
+                      Pair("PENYIMPANAN") { Stats.storagePercent().toString() + "%" },
+                      Pair("SUHU BATERAI") { Stats.batteryTemp(c).toString() + " °C" },
+                      Pair("BATERAI") { Stats.batteryLevel(c).toString() + "%" }
+                  )
+                  for (it2 in items) {
+                      val card = Ui.card(c)
+                      card.addView(Ui.text(c, it2.first, 12f, Ui.MU))
+                      val t = Ui.text(c, it2.second(), 24f, Ui.TX, true)
+                      card.addView(t)
+                      col.addView(card)
+                      live.add(Pair(t, it2.second))
+                  }
+                  return wrap(col)
+              }
+
+              private fun alat(): View {
+                  val c = this
+                  val col = page("ALAT", "Layar, sentuhan, dan mode saat main")
+                  val hz = windowManager.defaultDisplay.refreshRate.toInt()
+                  val scr = Ui.card(c)
+                  scr.addView(Ui.text(c, "REFRESH RATE LAYAR", 12f, Ui.MU))
+                  scr.addView(Ui.text(c, "Sekarang: " + hz + " Hz   |   Tersimpan: " + (if (Prefs.hz(c) == 0) "-" else Prefs.hz(c).toString() + " Hz"), 14f))
+                  val row = LinearLayout(c)
+                  for (x in listOf(60, 90, 120)) {
+                      val b = Ui.btn(c, x.toString() + " Hz", false) {
+                       
