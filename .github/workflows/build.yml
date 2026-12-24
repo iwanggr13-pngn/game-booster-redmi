@@ -1,17 +1,17 @@
-name: Build APK
+name: Build NyxCore
 on: [push, workflow_dispatch]
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q -o ZenithX.zip
+      - run: unzip -o NyxCore.zip -d project
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.7 }
-      - run: gradle assembleDebug --no-daemon
+        with: { gradle-version: '8.7' }
+      - run: gradle -p project assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: ZenithX-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: NyxCore-apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
